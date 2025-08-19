@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Vetrra — Tetris</title>
+  <style>
+    :root{--bg:#0f1724;--panel:#0b1220;--accent:#22c1c3;--muted:#94a3b8}
+    html,body{height:100%;margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,Arial}
+    body{background:linear-gradient(180deg,#071122 0%, #071826 100%);display:flex;align-items:center;justify-content:center;padding:20px;color:#e6eef6}
+    .wrap{display:grid;grid-template-columns:360px 220px;gap:22px;align-items:start}
+    .board{background:var(--panel);padding:18px;border-radius:14px;box-shadow:0 8px 30px rgba(2,6,23,.6);}
+    header{display:flex;align-items:center;gap:12px;margin-bottom:10px}
+    .logo{font-weight:800;font-size:22px;letter-spacing:1px;color:var(--accent)}
+    .subtitle{color:var(--muted);font-size:13px}
+    #game{background:#071224;border-radius:8px;display:block}
+    .side{background:var(--panel);padding:18px;border-radius:14px;box-shadow:0 8px 30px rgba(2,6,23,.6);height:fit-content}
+    .stat{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}
+    .stat b{font-size:20px}
+    .controls{display:flex;flex-direction:column;gap:8px}
+    button{background:transparent;border:1px solid rgba(255,255,255,.06);padding:8px 10px;border-radius:8px;color:inherit;cursor:pointer}
+    button.primary{background:linear-gradient(90deg,var(--accent),#6bffdf);color:#012;box-shadow:0 6px 18px rgba(34,193,195,.12);border:none}
+    .hint{font-size:13px;color:var(--muted);line-height:1.45}
+    footer{margin-top:12px;color:var(--muted);font-size:12px}
+    @media(max-width:820px){.wrap{grid-template-columns:1fr;}.side{order:2}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="board">
+      <header>
+        <div>
+          <div class="logo">Vetrra</div>
+          <div class="subtitle">Tiny Tetris — drop & stack</div>
+        </div>
+      </header>
+
+      <canvas id="game" width="300" height="600"></canvas>
+      <div style="display:flex;gap:12px;margin-top:12px;align-items:center">
+        <button id="btnPause">Pause</button>
+        <button id="btnRestart" class="primary">Restart</button>
+        <div style="flex:1"></div>
+        <div class="hint">Controls: ← → rotate: ↑  soft drop: ↓  hard drop: space</div>
+      </div>
+      <footer>Fill the lines. Simple, responsive and single-file — upload as <code>index.html</code>.</footer>
+    </div>
+
+    <aside class="side">
+      <div class="stat"><label>Score</label><b id="score">0</b></div>
+      <div class="stat"><label>Lines</label><b id="lines">0</b></div>
+      <div class="stat"><label>Level</label><b id="level">1</b></div>
+
+      <div style="height:10px"></div>
+      <div class="controls">
+        <button id="btnLeft">← Move Left</button>
+        <button id="btnRight">→ Move Right</button>
+        <button id="btnRotate">↑ Rotate</button>
+        <button id="btnDrop">Space Drop</button>
+      </div>
+
+      <div style="height:14px"></div>
+      <div class="hint">Tip: For custom domain on GitHub Pages, upload this file as <code>index.html</code> to a repo and enable Pages. Then set your DNS as instructed earlier.</div>
+    </aside>
+  </div>
+
+<script>
+(() => {
+  // Tetris - single-file minimal implementation
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const ROWS = 20, COLS = 10;
+  const BLOCK = Math.floor(canvas.width / COLS);
+  canvas.height = BLOCK * ROWS;
+
+  // Colors
+  const COLORS = [null,'#00ffff','#0000ff','#ff7f00','#ffff00','#00ff00','#800080','#ff0044'];
+
+  // Tetromino shapes
+  const SHAPES = [
+    [], // empty
+    [[1,1,1,1]], // I
+    [[2,2],[2,2]], // O
+    [[0,3,0],[3,3,3]], // T
+    [[4,4,0],[0,4,4]], // S
+    [[0,5,5],[5,5,0]], // Z
+    [[6,0,0],[6,6,6]], // J
+    [[0,0,7],[7,7,7]]  // L
+  ];
+
+  // Helpers
+  function makeMatrix(w,h){const m=[];while(h--) m.push(new Array(w).fill(0));return m}
+  function collide(arena, piece){
+    const [m, pos] = [piece.matrix, piece.pos];
+    for(let y=0;y<m.length;++y) for(let x=0;x<m[y].length;++x) if(m[y][x] && (arena[y+pos.y] && arena[y+pos.y][x+pos.x]) !== 0) return true;
+    return false;
+  }
+  function merge(arena, piece){
+    piece.matrix.forEach((row,y)=>row.forEach((value,x)=>{ if(value) arena[y+piece.pos.y][x+piece.pos.x]=value }));
+  }
+  function rotate(matrix, dir){
+    for(let y=0;y<matrix.length;++y) for(let x=0;x<y;++x) [matrix[x][y],matrix[y][x]]=[matrix[y][x],matrix[x][y]];
+    if(dir>0) matrix.forEach(row=>row.reverse()); else matrix.reverse();
+  }
+  function randomPiece(){
+    const id = Math.floor(Math.random()* (SHAPES.length-1)) + 1;
+    return {matrix: SHAPES[id].map(r=>r.slice()), pos: {x: Math.floor(COLS/2)-Math.ceil(SHAPES[id][0].length/2), y:0}, id};
+  }
+
+  // Game state
+  const arena = makeMatrix(COLS, ROWS);
+  let piece = randomPiece();
+  let nextPiece = randomPiece();
+  let dropCounter = 0, dropInterval = 1000;
+  let lastTime = 0;
+  let score = 0, lines = 0, level = 1;
+  let paused = false, gameOver = false;
+
+  // Clear full rows
+  function sweep(){
+    let rowCount = 0;
+    outer: for(let y=arena.length-1;y>=0;--y){
+      for(let x=0;x<arena[y].length;++x){ if(arena[y][x]===0) { continue outer } }
+      const row = arena.splice(y,1)[0].fill(0);
+      arena.unshift(row);
+      ++y;
+      rowCount++;
+    }
+    if(rowCount>0){
+      lines += rowCount;
+      score += (rowCount===1?40:rowCount===2?100:rowCount===3?300:1200) * level;
+      level = Math.floor(lines / 10) + 1;
+      dropInterval = Math.max(150,1000 - (level-1)*80);
+      updateStats();
+    }
+  }
+
+  function updateStats(){
+    document.getElementById('score').textContent = score;
+    document.getElementById('lines').textContent = lines;
+    document.getElementById('level').textContent = level;
+  }
+
+  function playerDrop(){
+    piece.pos.y++;
+    if(collide(arena,piece)){
+      piece.pos.y--;
+      merge(arena,piece);
+      piece = nextPiece;
+      nextPiece = randomPiece();
+      sweep();
+      if(collide(arena,piece)){
+        gameOver = true;
+      }
+    }
+    dropCounter = 0;
+  }
+
+  function hardDrop(){
+    while(!collide(arena,piece)) piece.pos.y++;
+    piece.pos.y--;
+    merge(arena,piece);
+    piece = nextPiece;
+    nextPiece = randomPiece();
+    sweep();
+    if(collide(arena,piece)) gameOver = true;
+  }
+
+  function playerMove(dir){
+    piece.pos.x += dir;
+    if(collide(arena,piece)) piece.pos.x -= dir;
+  }
+
+  function playerRotate(dir){
+    const posX = piece.pos.x;
+    rotate(piece.matrix, dir);
+    let offset = 1;
+    while(collide(arena,piece)){
+      piece.pos.x += offset;
+      offset = -(offset + (offset>0?1:-1));
+      if(offset > piece.matrix[0].length) { rotate(piece.matrix, -dir); piece.pos.x = posX; return; }
+    }
+  }
+
+  function drawMatrix(matrix, offset){
+    matrix.forEach((row,y)=>row.forEach((value,x)=>{ if(value){ ctx.fillStyle = COLORS[value]; ctx.fillRect((x+offset.x)*BLOCK, (y+offset.y)*BLOCK, BLOCK-1, BLOCK-1); } }));
+  }
+
+  function draw(){
+    // background
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    ctx.fillStyle = '#071224'; ctx.fillRect(0,0,canvas.width,canvas.height);
+    // arena
+    for(let y=0;y<ROWS;++y) for(let x=0;x<COLS;++x) if(arena[y][x]){ ctx.fillStyle = COLORS[arena[y][x]]; ctx.fillRect(x*BLOCK, y*BLOCK, BLOCK-1, BLOCK-1); }
+    // current piece
+    drawMatrix(piece.matrix, piece.pos);
+  }
+
+  function update(time=0){
+    const delta = time - lastTime;
+    lastTime = time;
+    if(paused || gameOver){ draw(); if(gameOver) showGameOver(); return; }
+    dropCounter += delta;
+    if(dropCounter > dropInterval){ playerDrop(); }
+    draw();
+    requestAnimationFrame(update);
+  }
+
+  function showGameOver(){
+    ctx.fillStyle = 'rgba(1,2,6,0.6)'; ctx.fillRect(0, canvas.height/2 - 40, canvas.width, 80);
+    ctx.fillStyle = '#fff'; ctx.font = '20px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('Game Over — Restart to play again', canvas.width/2, canvas.height/2 + 8);
+  }
+
+  // Controls
+  document.addEventListener('keydown', e => {
+    if(gameOver) return;
+    if(e.key === 'ArrowLeft') playerMove(-1);
+    else if(e.key === 'ArrowRight') playerMove(1);
+    else if(e.key === 'ArrowDown'){ playerDrop(); score += 1; updateStats(); }
+    else if(e.key === 'ArrowUp') playerRotate(1);
+    else if(e.code === 'Space'){ hardDrop(); score += 2; updateStats(); e.preventDefault(); }
+    else if(e.key === 'p' || e.key === 'P'){ togglePause(); }
+  });
+
+  // Buttons
+  document.getElementById('btnPause').addEventListener('click', togglePause);
+  document.getElementById('btnRestart').addEventListener('click', ()=> location.reload());
+  document.getElementById('btnLeft').addEventListener('click', ()=> playerMove(-1));
+  document.getElementById('btnRight').addEventListener('click', ()=> playerMove(1));
+  document.getElementById('btnRotate').addEventListener('click', ()=> playerRotate(1));
+  document.getElementById('btnDrop').addEventListener('click', ()=> { hardDrop(); updateStats(); });
+
+  function togglePause(){ paused = !paused; document.getElementById('btnPause').textContent = paused ? 'Resume' : 'Pause'; if(!paused) requestAnimationFrame(update); }
+
+  // Start
+  updateStats();
+  requestAnimationFrame(update);
+
+})();
+</script>
+</body>
+</html>
